@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Mini Cloud Drive — Praktikum Serverless</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 860px; margin: 2rem auto; padding: 0 1rem; color: #1e293b; }
+    .card { border: 1px solid #cbd5e1; border-radius: 10px; padding: 1.25rem; margin-bottom: 1.25rem; background: #f8fafc; }
+    label { display: block; font-weight: 600; margin: 0.6rem 0 0.25rem; }
+    input[type="text"], input[type="file"] { width: 100%; padding: 0.5rem; box-sizing: border-box; }
+    button { margin-top: 0.9rem; padding: 0.6rem 1.2rem; background: #2563eb; color: #fff; border: none; border-radius: 6px; cursor: pointer; }
+    button.danger { background: #dc2626; margin-top: 0; padding: 0.35rem 0.7rem; font-size: 0.85rem; }
+    table { width: 100%; border-collapse: collapse; margin-top: 0.5rem; background: #fff; }
+    th, td { border: 1px solid #e2e8f0; padding: 0.55rem; text-align: left; font-size: 0.9rem; vertical-align: middle; }
+    th { background: #e2e8f0; }
+    td.thumb { width: 72px; text-align: center; }
+    td.thumb img { max-width: 64px; max-height: 64px; border-radius: 4px; display: block; margin: auto; }
+    .badge { display: inline-block; padding: 0.15rem 0.45rem; border-radius: 4px; background: #e0e7ff; color: #3730a3; font-size: 0.75rem; font-weight: 600; }
+    td.name { word-break: break-all; }
+    #status { margin-top: 0.75rem; font-size: 0.9rem; }
+    .hint { font-size: 0.8rem; color: #64748b; margin-top: 0.25rem; }
+  </style>
+</head>
+<body>
+  <h2>Mini Cloud Drive — Serverless &amp; Object Storage</h2>
+  <div class="card">
+    <form id="uploadForm">
+      <label for="uploader">Nama / NIM Praktikan</label>
+      <input type="text" id="uploader" placeholder="Contoh: Budi_220101001" required />
+      <label for="file">Pilih Berkas (Maks. 4 MB)</label>
+      <input type="file" id="file" accept=".png,.jpg,.jpeg,.pdf,image/png,image/jpeg,application/pdf" required />
+      <div class="hint">Tipe yang diizinkan: .png, .jpg/.jpeg, dan .pdf</div>
+      <button type="submit">Upload ke Object Storage</button>
+    </form>
+    <div id="status"></div>
+  </div>
+
+  <div class="card">
+    <strong>Daftar Berkas di Object Storage (<span id="bucketLabel">-</span>)</strong>
+    <table>
+      <thead>
+        <tr><th>Pratinjau</th><th>Nama Objek</th><th>Ukuran</th><th>Aksi</th></tr>
+      </thead>
+      <tbody id="fileList">
+        <tr><td colspan="4">Memuat data...</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <script>
+    const statusEl = document.getElementById('status');
+    const fileListEl = document.getElementById('fileList');
+    const bucketLabelEl = document.getElementById('bucketLabel');
+
+    function escapeHtml(value) {
+      return String(value).replace(/[&<>"']/g, (c) => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+      }[c]));
+    }
+
+    function renderPreview(f) {
+      if (f.mimetype.startsWith('image/')) {
+        return `<a href="${escapeHtml(f.publicUrl)}" target="_blank" rel="noopener"><img src="${escapeHtml(f.publicUrl)}" alt="thumbnail" loading="lazy" /></a>`;
+      }
+      if (f.mimetype === 'application/pdf') return '<span class="badge">PDF</span>';
+      return '<span class="badge">FILE</span>';
+    }
+
+    async function loadFiles() {
+      const res = await fetch('/api/files');
+      const data = await res.json();
+      if (!res.ok) {
+        fileListEl.innerHTML = `<tr><td colspan="4">Gagal memuat: ${escapeHtml(data.error)}</td></tr>`;
+        return;
+      }
+      bucketLabelEl.textContent = data.bucket;
+      if (data.files.length === 0) {
+        fileListEl.innerHTML = '<tr><td colspan="4">Belum ada berkas di bucket.</td></tr>';
+        return;
+      }
+      fileListEl.innerHTML = data.files.map((f) => `
+        <tr>
+          <td class="thumb">${renderPreview(f)}</td>
+          <td class="name"><a href="${escapeHtml(f.publicUrl)}" target="_blank" rel="noopener">${escapeHtml(f.name)}</a></td>
+          <td>${(f.size / 1024).toFixed(1)} KB</td>
+          <td><button class="danger" onclick="deleteFile('${encodeURIComponent(f.name)}')">Hapus</button></td>
+        </tr>
+      `).join('');
+    }
+
+    async function deleteFile(encodedName) {
+      const res = await fetch('/api/files?name=' + encodedName, { method: 'DELETE' });
+      const data = await res.json();
+      statusEl.textContent = res.ok ? data.message : ('Error: ' + data.error);
+      await loadFiles();
+    }
+
+    document.getElementById('uploadForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const formData = new FormData();
+      formData.append('uploader', document.getElementById('uploader').value);
+      formData.append('file', document.getElementById('file').files[0]);
+
+      statusEl.textContent = 'Mengunggah ke Serverless Function -> Object Storage...';
+      const res = await fetch('/api/upload', { method: 'POST', body: formData });
+      const data = await res.json();
+      statusEl.textContent = res.ok ? `${data.message} (${data.path})` : `Gagal: ${data.error}`;
+      if (res.ok) e.target.reset();
+      await loadFiles();
+    });
+
+    loadFiles();
+  </script>
+</body>
+</html>
